@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
+import { connect } from 'node:net';
 import WebSocket from 'ws';
 import { createApp, cleanSettings } from '../server.js';
 import { deriveRoomKeys, randomToken, seal, open } from '../public/js/crypto.js';
@@ -83,6 +84,25 @@ test('чужой Origin отклоняется, статика отдаётся 
   assert.equal(res.status, 200);
   assert.match(res.headers.get('content-security-policy'), /script-src 'self'/);
   assert.equal((await fetch(`http://127.0.0.1:${port}/..%2fserver.js`)).status, 404);
+});
+
+test('ретранслятор на порту сайта не выдаёт адрес без пропуска', async (t) => {
+  const { port, client, app } = await start(t);
+  const socket = connect(port, '127.0.0.1');
+  await once(socket, 'connect');
+  const allocate = Buffer.alloc(20);
+  allocate.writeUInt16BE(0x0003, 0);
+  allocate.writeUInt32BE(0x2112a442, 4);
+  socket.write(allocate);
+  const [reply] = await once(socket, 'data');
+  assert.equal(reply.readUInt16BE(0), 0x0113);
+  socket.destroy();
+
+  const host = await client({ hostToken: HOST, create: {} });
+  assert.equal(host.first.hide, true);
+  assert.deepEqual(host.first.ice, []);
+  assert.ok(host.first.relay.username && host.first.relay.credential);
+  assert.ok(app.server.listening);
 });
 
 test('настройки очищаются', () => {

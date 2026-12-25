@@ -11,8 +11,8 @@ WORKDIR /app
 ENV NODE_ENV=production
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev
-COPY server.js ./
+COPY server.js relay.js ./
 COPY --from=assets /app/public ./public
 USER node
-EXPOSE 3000
+EXPOSE 3000/tcp 3000/udp
 CMD ["node", "server.js"]

@@ -1,12 +1,14 @@
 
 export class Mesh {
-  constructor({ selfId, ice, send, local, onChange }) {
-    Object.assign(this, { selfId, ice, send, local, onChange });
+  constructor({ selfId, ice, hide, send, local, onChange }) {
+    Object.assign(this, { selfId, ice, hide, send, local, onChange });
     this.peers = new Map();
   }
 
   add(id, initiator) {
-    const pc = new RTCPeerConnection({ iceServers: this.ice, bundlePolicy: 'max-bundle' });
+    const pc = new RTCPeerConnection({
+      iceServers: this.ice, bundlePolicy: 'max-bundle', iceTransportPolicy: this.hide ? 'relay' : 'all',
+    });
     const peer = {
       id, pc, streams: new Map(), main: null, screen: [],
       polite: this.selfId < id, making: false, ignore: false,

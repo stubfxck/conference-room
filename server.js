@@ -1,11 +1,14 @@
 import { createServer as createHttp } from 'node:http';
 import { createServer as createHttps } from 'node:https';
+import { createServer as createTcp } from 'node:net';
+import { createSocket } from 'node:dgram';
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { extname, join, relative, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { brotliCompressSync, gzipSync, constants as zc } from 'node:zlib';
 import { WebSocketServer } from 'ws';
+import { createRelay } from './relay.js';
 
 const PUBLIC = fileURLToPath(new URL('./public/', import.meta.url));
 
@@ -80,22 +83,26 @@ export function cleanSettings(input, base = DEFAULT_SETTINGS) {
   return out;
 }
 
-function iceServers(env) {
-  const list = [];
+function connectivity(env, relay) {
+  const external = env.TURN_URL && env.TURN_SECRET;
+  const hide = env.HIDE_IP !== '0' && Boolean(external || relay);
+  const ice = [];
   const stun = env.STUN_URL ?? 'stun:stun.l.google.com:19302';
-  if (stun) list.push({ urls: stun.split(',') });
-  if (env.TURN_URL && env.TURN_SECRET) {
+  if (!hide && stun) ice.push({ urls: stun.split(',') });
+  if (external) {
     const username = `${Math.floor(Date.now() / 1000) + 12 * 3600}:room`;
     const credential = createHmac('sha1', env.TURN_SECRET).update(username).digest('base64');
-    list.push({ urls: env.TURN_URL.split(','), username, credential });
+    ice.push({ urls: env.TURN_URL.split(','), username, credential });
+    return { ice, hide };
   }
-  return list;
+  return { ice, hide, relay: relay ? { host: env.RELAY_HOST || null, ...relay.credentials() } : null };
 }
 
 export function createApp({ env = process.env, emptyTtlMs = 10 * 60_000, maxRooms = 500, maxPerIp = 24 } = {}) {
   const files = loadStatic(PUBLIC);
   const rooms = new Map();
   const perIp = new Map();
+  const relay = env.RELAY === 'off' || (env.TURN_URL && env.TURN_SECRET) ? null : createRelay();
 
   function handle(req, res) {
     if (req.method !== 'GET' && req.method !== 'HEAD') { res.writeHead(405, HEADERS); return res.end(); }
@@ -118,12 +125,40 @@ export function createApp({ env = process.env, emptyTtlMs = 10 * 60_000, maxRoom
   }
 
   const tls = env.TLS_CERT && env.TLS_KEY;
-  const server = tls
+  const web = tls
     ? createHttps({ cert: readFileSync(env.TLS_CERT), key: readFileSync(env.TLS_KEY) }, handle)
     : createHttp(handle);
 
+  const sockets = new Set();
+  const server = createTcp((socket) => {
+    sockets.add(socket);
+    socket.on('close', () => sockets.delete(socket));
+    socket.on('error', () => socket.destroy());
+    const idle = setTimeout(() => socket.destroy(), 10_000);
+    socket.once('data', (first) => {
+      clearTimeout(idle);
+      socket.pause();
+      socket.unshift(first);
+      if (first[0] === 0 && relay) relay.accept(socket);
+      else web.emit('connection', socket);
+      process.nextTick(() => socket.resume());
+    });
+    socket.on('close', () => clearTimeout(idle));
+  });
+
+  let udp = null;
+  server.on('listening', () => {
+    web.emit('listening');
+    if (!relay) return;
+    const { address, port, family } = server.address();
+    udp = createSocket(family === 'IPv6' ? 'udp6' : 'udp4');
+    udp.on('message', (data, remote) => relay.datagram(data, remote, udp));
+    udp.on('error', (err) => console.warn(`UDP-ретрансляция недоступна: ${err.code}`));
+    udp.bind(port, address);
+  });
+
   const wss = new WebSocketServer({
-    server, path: '/ws', maxPayload: 128 * 1024, perMessageDeflate: false,
+    server: web, path: '/ws', maxPayload: 128 * 1024, perMessageDeflate: false,
     verifyClient: ({ origin, req }) => {
       if (!origin) return true;
       try { return new URL(origin).host === req.headers.host; } catch { return false; }
@@ -159,7 +194,7 @@ export function createApp({ env = process.env, emptyTtlMs = 10 * 60_000, maxRoom
     const peers = [...room.peers].map(([pid, p]) => ({ id: pid, host: p.isHost }));
     Object.assign(ws, { peerId: id, roomId, isHost: host });
     room.peers.set(id, ws);
-    send(ws, { t: 'joined', id, host, peers, settings: room.settings, ice: iceServers(env) });
+    send(ws, { t: 'joined', id, host, peers, settings: room.settings, ...connectivity(env, relay) });
     broadcast(room, { t: 'peer-join', id, host }, id);
   }
 
@@ -231,8 +266,10 @@ export function createApp({ env = process.env, emptyTtlMs = 10 * 60_000, maxRoom
     clearInterval(beat);
     for (const room of rooms.values()) clearTimeout(room.timer);
     for (const ws of wss.clients) ws.terminate();
+    relay?.close();
+    udp?.close();
     wss.close(() => server.close(resolve));
-    server.closeAllConnections();
+    for (const socket of sockets) socket.destroy();
   });
 
   return { server, close, rooms, tls };

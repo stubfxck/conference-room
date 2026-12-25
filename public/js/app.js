@@ -38,13 +38,19 @@ const roomId = params.get('r');
 const secret = params.get('k');
 const title = (params.get('t') || 'Совещание').slice(0, 80);
 
-const media = new LocalMedia(onLocalChange);
 const S = {
   name: '', host: false, settings: null, joined: false, over: false,
   peers: new Map(), lines: [], recordings: [], unsaved: false,
   channel: null, mesh: null, recorder: null, transcriber: null, transcriberKey: '', retry: 0,
 };
 let audioContext;
+const media = new LocalMedia(onLocalChange);
+const micState = (on, blocked) => (blocked ? 'blocked' : on ? 'on' : 'muted');
+const MIC_NOTE = { on: '', muted: ' (без звука)', blocked: ' (нет доступа к микрофону)' };
+function markMic(node, state) {
+  node.classList.toggle('muted', state === 'muted');
+  node.classList.toggle('blocked', state === 'blocked');
+}
 
 function toast(text) {
   const p = el('p', { textContent: text });
@@ -78,6 +84,7 @@ function renderPreview() {
   $('preview').toggleAttribute('data-on', !!video);
   paint('preMic', media.micOn ? 'mic' : 'mic-off', media.micOn ? 'Выключить микрофон' : 'Включить микрофон', media.micOn);
   paint('preCam', media.camOn ? 'cam' : 'cam-off', media.camOn ? 'Выключить камеру' : 'Включить камеру', media.camOn);
+  markMic($('preview').parentElement, micState(media.micOn, media.micBlocked));
   $('previewMonogram').textContent = initials($('joinForm').elements.name.value);
 }
 
@@ -182,8 +189,16 @@ function onServer(msg, keys) {
 }
 
 function addPeer({ id, host }, initiator) {
-  S.peers.set(id, { id, host, name: '', mic: false, cam: false, screen: null });
+  S.peers.set(id, { id, host, name: '', mic: false, blocked: false, cam: false, screen: null });
   S.mesh.add(id, initiator);
+  watchLink(S.peers.get(id));
+}
+
+function withRelay({ ice, relay }) {
+  if (!relay) return ice;
+  const host = relay.host || `${location.hostname}:${location.port || (location.protocol === 'https:' ? 443 : 80)}`;
+  const urls = [`turn:${host}?transport=udp`, `turn:${host}?transport=tcp`];
+  return [...ice, { urls, username: relay.username, credential: relay.credential }];
 }
 
 function onJoined(msg) {
@@ -194,7 +209,7 @@ function onJoined(msg) {
   S.settings = null;
   S.peers.clear();
   S.mesh = new Mesh({
-    selfId: msg.id, ice: msg.ice, local: media, onChange: render,
+    selfId: msg.id, ice: withRelay(msg), hide: msg.hide, local: media, onChange: render,
     send: (payload, to) => S.channel.send(payload, to),
   });
   if (first) enterRoom();
@@ -215,7 +230,7 @@ function enterRoom() {
 }
 
 const sendState = (to = null) => S.channel?.id && S.channel.send({
-  type: 'state', name: S.name, mic: media.micOn, cam: media.camOn, screen: media.screen?.id ?? null,
+  type: 'state', name: S.name, mic: media.micOn, blocked: media.micBlocked, cam: media.camOn, screen: media.screen?.id ?? null,
 }, to);
 
 function onPeer(from, msg) {
@@ -225,7 +240,7 @@ function onPeer(from, msg) {
   if (msg.type === 'state') {
     if (!peer.name) toast(`${String(msg.name).slice(0, 40)} в кабинете`);
     Object.assign(peer, {
-      name: String(msg.name).slice(0, 40), mic: !!msg.mic, cam: !!msg.cam,
+      name: String(msg.name).slice(0, 40), mic: !!msg.mic, blocked: !!msg.blocked, cam: !!msg.cam,
       screen: typeof msg.screen === 'string' ? msg.screen : null,
     });
     return render();
@@ -283,7 +298,7 @@ function initials(name) {
 
 const tiles = new Map();
 
-function tile(key, parent, { stream, name, video, mine, screen }) {
+function tile(key, parent, { stream, name, note = '', video, mine, screen, mic }) {
   let t = tiles.get(key);
   if (!t) {
     const node = el('figure', { className: 'portrait' });
@@ -296,13 +311,45 @@ function tile(key, parent, { stream, name, video, mine, screen }) {
     parent.append(node);
   }
   t.node.classList.toggle('mine', !!mine);
+  markMic(t.node, mic);
   t.player.classList.toggle('screen', !!screen);
   t.player.classList.toggle('off', !video);
   if (t.player.srcObject !== stream) t.player.srcObject = stream;
-  if (stream && t.player.paused) t.player.play().catch(() => {});
-  if (t.caption.textContent !== name) t.caption.textContent = name;
+  if (stream && t.player.paused) t.player.play().catch(unblockSound);
+  if (t.caption.textContent !== name + note) t.caption.textContent = name + note;
   t.mono.textContent = initials(name);
   return key;
+}
+
+let soundBlocked = false;
+
+function unblockSound(err) {
+  if (err.name !== 'NotAllowedError' || soundBlocked) return;
+  soundBlocked = true;
+  toast('Браузер заблокировал звук. Нажмите в любом месте страницы.');
+  addEventListener('pointerdown', () => {
+    soundBlocked = false;
+    audioContext.resume();
+    for (const t of tiles.values()) t.player.play().catch(() => {});
+  }, { once: true });
+}
+
+function linkNote(peer) {
+  const state = S.mesh.peers.get(peer.id)?.pc.connectionState;
+  if (state === 'connected') {
+    peer.warned = false;
+    return '';
+  }
+  if (state !== 'failed' && state !== 'disconnected') return ' · соединяется…';
+  return ' · нет связи';
+}
+
+function watchLink(peer) {
+  clearTimeout(peer.timer);
+  peer.timer = setTimeout(() => {
+    if (S.over || S.peers.get(peer.id) !== peer || S.mesh.peers.get(peer.id)?.pc.connectionState === 'connected') return;
+    toast(`Нет прямой связи с участником ${peer.name || ''}: звук и видео не проходят. Проверьте, что порт сервера доступен по TCP и UDP.`);
+  }, 15_000);
 }
 
 function render() {
@@ -311,9 +358,10 @@ function render() {
   const stage = $('tiles');
   const screens = $('screens');
 
+  const mine = micState(media.micOn, media.micBlocked);
   used.add(tile('me', stage, {
-    stream: media.stream, mine: true, video: media.camOn,
-    name: `${S.name}${media.micOn ? '' : ' (без звука)'}`,
+    stream: media.stream, mine: true, video: media.camOn, mic: mine,
+    name: S.name, note: MIC_NOTE[mine],
   }));
   if (media.screen) {
     used.add(tile('me:screen', screens, { stream: media.screen, mine: true, screen: true, video: true, name: 'Ваш экран' }));
@@ -323,9 +371,10 @@ function render() {
     const streams = S.mesh.peers.get(peer.id)?.streams || new Map();
     const main = [...streams.values()].find((s) => s.id !== peer.screen) || null;
     const name = peer.name || 'Входит…';
+    const state = peer.name ? micState(peer.mic, peer.blocked) : 'on';
     used.add(tile(peer.id, stage, {
-      stream: main, video: peer.cam && !!main?.getVideoTracks().length,
-      name: `${name}${peer.mic ? '' : ' (без звука)'}`,
+      stream: main, video: peer.cam && !!main?.getVideoTracks().length, mic: state,
+      name, note: MIC_NOTE[state] + linkNote(peer),
     }));
     const shared = peer.screen && streams.get(peer.screen);
     if (shared && (S.settings.screen || peer.host)) {
@@ -336,7 +385,9 @@ function render() {
   for (const [key, t] of tiles) {
     if (!used.has(key)) { t.player.srcObject = null; t.node.remove(); tiles.delete(key); }
   }
-  stage.style.setProperty('--cols', Math.ceil(Math.sqrt(S.peers.size + 1)));
+  const cols = Math.ceil(Math.sqrt(S.peers.size + 1));
+  stage.style.setProperty('--cols', cols);
+  stage.style.setProperty('--rows', Math.ceil((S.peers.size + 1) / cols));
 
   renderControls();
   renderPeople();
@@ -350,6 +401,7 @@ function renderControls() {
     $(id).toggleAttribute('data-off', !on);
   };
   toggle('mic', media.micOn, 'mic', 'микрофон');
+  $('mic').toggleAttribute('data-blocked', media.micBlocked);
   toggle('cam', media.camOn, 'cam', 'камеру');
   paint('screen', 'screen', media.screen ? 'Остановить показ' : 'Показать экран', !!media.screen);
   $('screen').disabled = !navigator.mediaDevices.getDisplayMedia || (!settings.screen && !S.host);
@@ -487,12 +539,21 @@ function loud(track) {
   return Math.sqrt(sum / samples.length) > 4;
 }
 
+const spoke = new Map();
+
+function speaking(key, now) {
+  if (now) spoke.set(key, performance.now());
+  tiles.get(key)?.node.classList.toggle('speaking', performance.now() - (spoke.get(key) ?? -1000) < 400);
+}
+
 function meter() {
-  tiles.get('me')?.node.classList.toggle('speaking', loud(media.audio));
+  if (!media.micOn) spoke.delete('me');
+  speaking('me', loud(media.audio));
   for (const peer of S.peers.values()) {
     const tracks = [...(S.mesh.peers.get(peer.id)?.streams.values() || [])]
       .filter((s) => s.id !== peer.screen).flatMap((s) => s.getAudioTracks());
-    tiles.get(peer.id)?.node.classList.toggle('speaking', peer.mic && loud(tracks[0]));
+    if (peer.mic) speaking(peer.id, loud(tracks[0]));
+    else { spoke.delete(peer.id); speaking(peer.id, false); }
   }
 }
 

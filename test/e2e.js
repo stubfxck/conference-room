@@ -27,6 +27,13 @@ async function person(name) {
   const context = await browser.newContext({ viewport: { width: 1360, height: 800 }, acceptDownloads: true });
   await context.grantPermissions(['camera', 'microphone']);
   const page = await context.newPage();
+  await page.addInitScript(() => {
+    const Native = window.RTCPeerConnection;
+    window.pcs = [];
+    window.RTCPeerConnection = class extends Native {
+      constructor(config) { super(config); window.pcs.push(this); }
+    };
+  });
   page.on('pageerror', (e) => errors.push(`${name}: ${e.message}`));
   page.on('console', (m) => { if (m.type() === 'error') errors.push(`${name}: ${m.text()}`); });
   page.on('websocket', (ws) => ws.on('framesent', (f) => wire.push(String(f.payload))));
@@ -71,6 +78,20 @@ try {
   await playing(host, '#tiles video', 2);
   await playing(guest, '#tiles video', 2);
   step('видео идёт в обе стороны');
+  for (const page of [host, guest]) {
+    await page.waitForSelector('#tiles figure:nth-child(2).speaking');
+    assert.deepEqual(await page.locator('#tiles figure:nth-child(2) video').evaluate((v) => [v.muted, v.paused, v.volume]), [false, false, 1]);
+  }
+  step('звук собеседника доходит и проигрывается в обе стороны');
+  for (const page of [host, guest]) {
+    const sdp = await page.evaluate(() => window.pcs.map((pc) => pc.localDescription.sdp + pc.remoteDescription.sdp).join(''));
+    const candidates = sdp.match(/a=candidate:.*/g);
+    assert.ok(candidates.length && candidates.every((c) => c.includes('198.18.0.1') && c.includes('typ relay')), candidates.join('\n'));
+  }
+  step('участники видят только адрес ретранслятора, а не IP друг друга');
+  const widths = await host.locator('#tiles figure').evaluateAll((list) => list.map((f) => f.offsetWidth));
+  assert.ok(widths.every((w) => w > 180 && w <= 720), `размер камер: ${widths}`);
+  await shot(host, '2b-two');
   await guest.waitForSelector('#sigRec:not([hidden])');
   assert.equal(await guest.locator('#rules').isVisible(), false);
   step('гость видит индикатор записи и не видит регламент');
@@ -135,6 +156,29 @@ try {
   await guest.setViewportSize({ width: 390, height: 780 });
   await shot(guest, '6-mobile');
   assert.ok(await guest.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+
+  const second = '#tiles figure:nth-child(2)';
+  await host.waitForSelector(`${second}.speaking`);
+  await guest.click('#mic');
+  await host.waitForSelector(`${second}.muted:not(.speaking)`);
+  await guest.click('#mic');
+  await host.waitForSelector(`${second}:not(.muted)`);
+  step('рамка зелёная, когда участник говорит, и красная, когда выключил микрофон');
+
+  const silent = await person('без микрофона');
+  await silent.addInitScript(() => {
+    navigator.mediaDevices.getUserMedia = () => Promise.reject(new DOMException('denied', 'NotAllowedError'));
+  });
+  await silent.goto(link);
+  await silent.fill('#joinForm input[name=name]', 'Вера');
+  await silent.click('#preMic');
+  await silent.waitForSelector('.self-preview.blocked');
+  await silent.click('#joinForm button.primary');
+  await host.waitForSelector('#tiles figure.blocked');
+  await shot(host, '8-frames');
+  step('рамка фиолетовая, когда нет доступа к микрофону');
+  await silent.close();
+  await host.waitForFunction(() => document.querySelectorAll('#tiles figure').length === 2);
 
   await host.locator('#people button').click();
   await guest.waitForSelector('#after:not([hidden])');

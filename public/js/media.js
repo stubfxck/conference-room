@@ -5,7 +5,20 @@ export class LocalMedia {
   constructor(onChange) {
     this.stream = new MediaStream();
     this.screen = null;
+    this.micBlocked = false;
     this.onChange = onChange;
+    this.watchPermission();
+  }
+
+  async watchPermission() {
+    const status = await navigator.permissions?.query({ name: 'microphone' }).catch(() => null);
+    if (!status) return;
+    const update = () => {
+      this.micBlocked = status.state === 'denied';
+      this.onChange();
+    };
+    status.onchange = update;
+    if (status.state === 'denied') update();
   }
 
   get audio() { return this.stream.getAudioTracks()[0] || null; }
@@ -17,12 +30,24 @@ export class LocalMedia {
     const media = await navigator.mediaDevices.getUserMedia(kind === 'audio' ? { audio: AUDIO } : { video: VIDEO });
     const track = media.getTracks()[0];
     this.stream.addTrack(track);
-    track.onended = () => { this.stream.removeTrack(track); this.onChange(); };
+    if (kind === 'audio') this.micBlocked = false;
+    track.onended = () => {
+      this.stream.removeTrack(track);
+      if (kind === 'audio') this.micBlocked = true;
+      this.onChange();
+    };
   }
 
   async toggleMic() {
     if (this.audio) this.audio.enabled = !this.audio.enabled;
-    else await this.acquire('audio');
+    else {
+      try { await this.acquire('audio'); }
+      catch (err) {
+        this.micBlocked = true;
+        this.onChange();
+        throw err;
+      }
+    }
     this.onChange();
   }
 

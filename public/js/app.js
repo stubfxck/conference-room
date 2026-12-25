@@ -4,6 +4,7 @@ import { Mesh } from './mesh.js';
 import { LocalMedia } from './media.js';
 import { Recorder } from './record.js';
 import { createTranscriber } from './transcribe.js';
+import { SILENCE, VOICE, meter as createMeter, findAudible, wake } from './mic.js';
 
 const $ = (id) => document.getElementById(id);
 const el = (tag, props = {}, ...children) => {
@@ -31,6 +32,7 @@ function paint(id, name, label, pressed) {
   button.setAttribute('aria-label', label);
   if (pressed !== undefined) button.setAttribute('aria-pressed', pressed);
 }
+const MOBILE = matchMedia('(pointer: coarse)').matches;
 const clock = (at) => new Date(at).toLocaleTimeString('ru-RU');
 
 const params = new URLSearchParams(location.hash.slice(1));
@@ -80,29 +82,35 @@ function initCreate() {
 
 async function renderDevices() {
   const current = {
-    audioinput: media.audio?.getSettings().deviceId || media.sound.mic,
+    audioinput: media.sound.mic || '',
     videoinput: media.video?.getSettings().deviceId || media.view.cam,
     audiooutput: media.sound.speaker || 'default',
   };
   for (const select of document.querySelectorAll('.device')) {
     const { kind } = select.dataset;
     const list = await media.devices(kind);
+    if (kind === 'audioinput' && list.length) {
+      const auto = !media.sound.mic && media.micLabel ? `Автоматически: ${media.micLabel}` : 'Автоматически';
+      list.unshift({ deviceId: '', label: auto });
+    }
     const signature = list.map((d) => d.deviceId + d.label).join('|');
     if (select.dataset.signature !== signature) {
       select.dataset.signature = signature;
       select.replaceChildren(...list.map((d) => el('option', { value: d.deviceId, textContent: d.label })));
     }
     if (list.some((d) => d.deviceId === current[kind])) select.value = current[kind];
-    if (select.closest('#joinForm')) select.hidden = list.length < 2;
+    if (select.closest('#joinForm')) select.hidden = list.length < 3;
     else select.closest('label').hidden = !list.length || (kind === 'audiooutput' && !HTMLMediaElement.prototype.setSinkId);
   }
 }
 $('joinForm').querySelector('.device').onchange = (e) => device(() => media.setSound({ mic: e.target.value }));
 navigator.mediaDevices?.addEventListener('devicechange', () => renderDevices());
 
+const mirrored = () => media.view.mirror && media.view.facing === 'user';
+
 function renderPreview() {
   renderDevices();
-  $('preview').parentElement.classList.toggle('mine', media.view.mirror);
+  $('preview').parentElement.classList.toggle('mine', mirrored());
   const video = media.video;
   $('preview').srcObject = video ? media.stream : null;
   $('preview').toggleAttribute('data-on', !!video);
@@ -251,7 +259,25 @@ function enterRoom() {
   show('room');
   $('roomTitle').textContent = title;
   S.meter = setInterval(meter, 160);
+  keepAwake();
 }
+
+async function keepAwake() {
+  if (!S.joined || S.over || document.visibilityState !== 'visible') return;
+  S.wakeLock = await navigator.wakeLock?.request('screen').catch(() => null);
+}
+
+function resumeSound() {
+  wake();
+  if (audioContext?.state !== 'running') audioContext?.resume();
+  for (const t of tiles.values()) if (t.sound?.srcObject && t.sound.paused) t.sound.play().catch(() => {});
+}
+addEventListener('pointerdown', resumeSound);
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState !== 'visible') return;
+  resumeSound();
+  keepAwake();
+});
 
 const sendState = (to = null) => S.channel?.id && S.channel.send({
   type: 'state', name: S.name, mic: media.micOn, blocked: media.micBlocked, cam: media.camOn, screen: media.screen?.id ?? null,
@@ -336,7 +362,7 @@ function tile(key, parent, { stream, name, note = '', video, mine, screen, mic, 
     tiles.set(key, t);
     parent.append(node);
   }
-  t.node.classList.toggle('mine', !!mine && media.view.mirror);
+  t.node.classList.toggle('mine', !!mine && mirrored());
   if (t.sound) playSound(t, stream, volume);
   markMic(t.node, mic);
   t.player.classList.toggle('screen', !!screen);
@@ -436,6 +462,9 @@ function render() {
   const cols = Math.ceil(Math.sqrt(S.peers.size + 1));
   stage.style.setProperty('--cols', cols);
   stage.style.setProperty('--rows', Math.ceil((S.peers.size + 1) / cols));
+  const narrow = S.peers.size > 1 ? 2 : 1;
+  stage.style.setProperty('--narrow', narrow);
+  stage.style.setProperty('--narrow-rows', Math.ceil((S.peers.size + 1) / narrow));
 
   renderControls();
   renderPeople();
@@ -454,7 +483,9 @@ function renderControls() {
   $('mic').toggleAttribute('data-blocked', media.micBlocked);
   toggle('cam', media.camOn, 'cam', 'камеру');
   paint('screen', 'screen', media.screen ? 'Остановить показ' : 'Показать экран', !!media.screen);
-  $('screen').disabled = !navigator.mediaDevices.getDisplayMedia || (!settings.screen && !S.host);
+  $('screen').parentElement.hidden = !navigator.mediaDevices.getDisplayMedia;
+  $('screen').disabled = !settings.screen && !S.host;
+  $('flip').hidden = !MOBILE || !media.camOn;
   $('sigRec').hidden = !settings.record;
   $('sigText').hidden = !settings.transcribe;
   if (!settings.transcribe) $('textStatus').textContent = '';
@@ -588,35 +619,52 @@ function saveMinutes() {
 }
 
 const meters = new Map();
-const samples = new Float32Array(2048);
-const SPEECH = 0.012;
 
 function level(track) {
-  if (!track?.enabled) return 0;
+  if (!track || !track.enabled || track.readyState === 'ended') return 0;
   let m = meters.get(track.id);
-  if (!m) {
-    const analyser = audioContext.createAnalyser();
-    analyser.fftSize = samples.length;
-    audioContext.createMediaStreamSource(new MediaStream([track])).connect(analyser);
-    meters.set(track.id, (m = analyser));
-  }
-  m.getFloatTimeDomainData(samples);
-  let sum = 0;
-  for (const v of samples) sum += v * v;
-  return Math.sqrt(sum / samples.length);
+  if (!m) meters.set(track.id, (m = createMeter(audioContext, track)));
+  return m.read();
 }
 
-const loud = (track) => level(track) > SPEECH;
-let heard = { id: null, since: 0, done: false };
+const loud = (track) => level(track) > VOICE;
+let heard = { id: null, since: 0, done: false, warned: false, probing: false };
 
-function checkOwnMic(value) {
-  const track = media.audio;
-  if (!track?.enabled || audioContext.state !== 'running') return void (heard.since = performance.now());
-  if (heard.id !== track.id) heard = { id: track.id, since: performance.now(), done: false };
-  if (value > 0.003) heard.done = true;
-  if (heard.done || performance.now() - heard.since < 8000) return;
-  heard.done = true;
-  toast(`Не слышу микрофон «${track.label}». Если вы говорите, выберите другой стрелкой рядом с кнопкой микрофона.`);
+function checkOwnMic() {
+  const track = media.raw;
+  const now = performance.now();
+  if (!track || !media.micOn || audioContext.state !== 'running') return void (heard.since = now);
+  if (heard.id !== track.id) heard = { ...heard, id: track.id, since: now, done: false };
+  if (heard.done || heard.probing) return;
+  if (level(track) > SILENCE) return void (heard.done = true);
+  const silent = now - heard.since;
+  if (!media.sound.mic && !MOBILE && silent > 3000) return void switchToAudible(track);
+  if (silent > 8000) warnSilent();
+}
+
+function warnSilent() {
+  if (heard.warned) return;
+  heard.warned = true;
+  toast(`Не слышу микрофон «${media.micLabel}». Если вы говорите, выберите другой стрелкой рядом с кнопкой микрофона.`);
+}
+
+async function switchToAudible(track) {
+  heard.probing = true;
+  try {
+    const id = await findAudible(audioContext, media.micId, media.constraints('audio'));
+    if (S.over || media.raw !== track || media.sound.mic) return;
+    if (id) {
+      await media.useMic(id);
+      toast(`Выбран микрофон «${media.micLabel}»: на нём слышен звук`);
+    } else {
+      warnSilent();
+    }
+  } catch (err) {
+    console.warn(err);
+  } finally {
+    heard.probing = false;
+    heard.since = performance.now();
+  }
 }
 
 const spoke = new Map();
@@ -629,9 +677,8 @@ function speaking(key, now) {
 function meter() {
   if (audioContext.state === 'suspended') audioContext.resume();
   if (!media.micOn) spoke.delete('me');
-  const own = level(media.audio);
-  checkOwnMic(own);
-  speaking('me', own > SPEECH);
+  checkOwnMic();
+  speaking('me', loud(media.audio));
   for (const peer of S.peers.values()) {
     const tracks = [...(S.mesh.peers.get(peer.id)?.streams.values() || [])]
       .filter((s) => s.id !== peer.screen).flatMap((s) => s.getAudioTracks());
@@ -650,6 +697,7 @@ function onLocalChange() {
 
 $('mic').onclick = () => device(() => media.toggleMic());
 $('cam').onclick = () => device(() => media.toggleCam());
+$('flip').onclick = () => device(() => media.flipCamera());
 function openMenu(id) {
   for (const menu of document.querySelectorAll('.menu')) menu.hidden = menu.id !== id;
   for (const button of document.querySelectorAll('.more')) button.setAttribute('aria-expanded', button.dataset.menu === id);
@@ -726,6 +774,7 @@ async function finish(reason) {
   S.transcriber?.stop();
   S.channel.close();
   S.mesh.close();
+  S.wakeLock?.release().catch(() => {});
   const mayKeep = S.host || S.settings?.share;
   media.stop();
   for (const t of tiles.values()) release(t);

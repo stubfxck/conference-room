@@ -1,6 +1,8 @@
+import { clean } from './mic.js';
+
 const AUDIO = { echoCancellation: true, noiseSuppression: true, autoGainControl: true };
 const CAST = { height: 1080, fps: 30, mode: 'detail', audio: true };
-const CAM = { camHeight: 360, mirror: true };
+const CAM = { camHeight: 360, mirror: true, facing: 'user' };
 const WIDTH = { 360: 640, 720: 1280, 1080: 1920, 1440: 2560 };
 
 const load = (key, defaults) => {
@@ -22,6 +24,9 @@ export class LocalMedia {
     this.stream = new MediaStream();
     this.screen = null;
     this.micBlocked = false;
+    this.raw = null;
+    this.chain = null;
+    this.autoId = null;
     this.onChange = onChange;
     this.cast = load('cr:cast', CAST);
     this.sound = load('cr:sound', { ...AUDIO, mic: null, speaker: '' });
@@ -44,6 +49,8 @@ export class LocalMedia {
   get video() { return this.stream.getVideoTracks()[0] || null; }
   get micOn() { return !!this.audio?.enabled; }
   get camOn() { return !!this.video; }
+  get micId() { return this.raw?.getSettings().deviceId || this.sound.mic; }
+  get micLabel() { return this.raw?.label || ''; }
 
   async devices(kind) {
     const all = await navigator.mediaDevices?.enumerateDevices().catch(() => []) || [];
@@ -55,34 +62,61 @@ export class LocalMedia {
       const { echoCancellation, noiseSuppression, autoGainControl } = this.sound;
       return { echoCancellation, noiseSuppression, autoGainControl, channelCount: 1 };
     }
-    const height = this.view.camHeight;
-    return { width: { ideal: WIDTH[height] }, height: { ideal: height }, frameRate: { ideal: 24, max: 30 } };
+    const { camHeight, facing, cam } = this.view;
+    return {
+      width: { ideal: WIDTH[camHeight] }, height: { ideal: camHeight }, frameRate: { ideal: 24, max: 30 },
+      ...(cam ? {} : { facingMode: { ideal: facing } }),
+    };
   }
 
   async acquire(kind) {
     const base = this.constraints(kind);
-    const id = kind === 'audio' ? this.sound.mic : this.view.cam;
+    const id = kind === 'audio' ? this.sound.mic || this.autoId : this.view.cam;
+    if (kind === 'audio' && this.sound.noiseSuppression) base.noiseSuppression = false;
     const request = (value) => navigator.mediaDevices.getUserMedia({ [kind]: value });
     const media = !id ? await request(base) : await request({ ...base, deviceId: { exact: id } }).catch((err) => {
       if (err.name !== 'OverconstrainedError' && err.name !== 'NotFoundError') throw err;
       return request(base);
     });
-    const track = media.getTracks()[0];
+    const source = media.getTracks()[0];
+    const track = kind === 'audio' ? await this.process(source) : source;
     this.stream.addTrack(track);
     if (kind === 'audio') this.micBlocked = false;
-    track.onended = () => {
-      this.stream.removeTrack(track);
+    source.onended = () => {
+      this.drop(kind);
       if (kind === 'audio') this.micBlocked = true;
       this.onChange();
     };
+  }
+
+  async process(raw) {
+    this.raw = raw;
+    if (!this.sound.noiseSuppression) return raw;
+    try {
+      this.chain = await clean(raw);
+      return this.chain.track;
+    } catch (err) {
+      console.warn('noise suppression unavailable', err);
+      await raw.applyConstraints({ ...this.constraints('audio') }).catch(() => {});
+      return raw;
+    }
+  }
+
+  drop(kind) {
+    const track = kind === 'audio' ? this.audio : this.video;
+    if (track) { track.stop(); this.stream.removeTrack(track); }
+    if (kind !== 'audio') return;
+    this.raw?.stop();
+    this.raw = null;
+    this.chain?.close();
+    this.chain = null;
   }
 
   async restart(kind) {
     const old = kind === 'audio' ? this.audio : this.video;
     if (!old) return this.onChange();
     const { enabled } = old;
-    old.stop();
-    this.stream.removeTrack(old);
+    this.drop(kind);
     try { await this.acquire(kind); }
     catch (err) {
       if (kind === 'audio') this.micBlocked = true;
@@ -95,6 +129,10 @@ export class LocalMedia {
 
   async setSound(options) {
     Object.assign(this.sound, options);
+    if ('mic' in options) {
+      this.sound.mic = options.mic || null;
+      this.autoId = null;
+    }
     save('cr:sound', this.sound);
     if (Object.keys(options).some((k) => k !== 'speaker')) await this.restart('audio');
     else this.onChange();
@@ -103,8 +141,17 @@ export class LocalMedia {
   async setView(options) {
     Object.assign(this.view, options);
     save('cr:view', this.view);
-    if ('cam' in options || 'camHeight' in options) await this.restart('video');
+    if ('cam' in options || 'camHeight' in options || 'facing' in options) await this.restart('video');
     else this.onChange();
+  }
+
+  async useMic(id) {
+    this.autoId = id;
+    await this.restart('audio');
+  }
+
+  flipCamera() {
+    return this.setView({ cam: null, facing: this.view.facing === 'user' ? 'environment' : 'user' });
   }
 
   async toggleMic() {
@@ -121,8 +168,7 @@ export class LocalMedia {
   }
 
   async toggleCam() {
-    const track = this.video;
-    if (track) { track.stop(); this.stream.removeTrack(track); }
+    if (this.video) this.drop('video');
     else await this.acquire('video');
     this.onChange();
   }
@@ -157,6 +203,7 @@ export class LocalMedia {
 
   stop() {
     this.stopScreen();
-    for (const t of this.stream.getTracks()) { t.stop(); this.stream.removeTrack(t); }
+    this.drop('audio');
+    this.drop('video');
   }
 }

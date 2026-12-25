@@ -160,15 +160,28 @@ footer .leave:hover:not(:disabled) { background: #d61a28; }
 #materials { display: grid; gap: .75rem; justify-items: center; }
 #again { align-self: center; }
 
-@media (max-width: 800px) {
-  #room, #room.no-side { grid-template: "head" auto "stage" minmax(0, 1fr) "side" minmax(0, 50%) "desk" auto / minmax(0, 1fr); }
-  #room.no-side { grid-template-rows: auto minmax(0, 1fr) 0 auto; }
-  #side { margin: 0 .5rem .5rem; }
+@media (max-width: 800px), (max-height: 500px) {
+  input:not([type=checkbox], [type=range]), select, #chatForm input { font-size: 16px; }
+  #room, #room.no-side { grid-template: "head" auto "stage" minmax(0, 1fr) "desk" auto / minmax(0, 1fr); }
+  header { padding: calc(.4rem + env(safe-area-inset-top)) .5rem 0 1rem; gap: .5rem; }
+  strong#roomTitle { font-size: 1.25rem; }
+  #side { position: fixed; z-index: 4; left: .5rem; right: .5rem; top: calc(3.75rem + env(safe-area-inset-top)); bottom: calc(5.25rem + env(safe-area-inset-bottom)); margin: 0; }
   #stage { flex-direction: column; padding: .5rem; }
-  #tiles .portrait { width: min(100%, 24rem); }
-  #screens:not(:empty) + #tiles { flex: 0 0 7rem; flex-wrap: nowrap; justify-content: flex-start; }
-  #screens:not(:empty) + #tiles .portrait { flex: none; width: 12rem; }
+  #tiles { gap: .5rem; }
+  #tiles .portrait { aspect-ratio: 4 / 3; width: max(8rem, min(calc((100cqw - (var(--narrow, 1) - 1) * .5rem) / var(--narrow, 1)), calc((100cqh - (var(--narrow-rows, 1) - 1) * .5rem) / var(--narrow-rows, 1) * 4 / 3))); }
+  #screens:not(:empty) + #tiles { flex: 0 0 6rem; flex-wrap: nowrap; justify-content: flex-start; }
+  #screens:not(:empty) + #tiles .portrait { flex: none; width: 8rem; max-height: 100%; }
+  footer { gap: .6rem; }
+  footer button { width: 3rem; height: 3rem; }
+  .menu { bottom: calc(5.25rem + env(safe-area-inset-bottom)); width: calc(100vw - 1rem); max-height: 65dvh; }
+  .hall { padding: 1.25rem 1rem; }
   #sigNet { display: none; }
+}
+
+@media (max-height: 500px) and (orientation: landscape) {
+  #stage { flex-direction: row; }
+  #tiles .portrait { width: max(8rem, min(calc((100cqw - (var(--cols, 1) - 1) * .5rem) / var(--cols, 1)), calc((100cqh - (var(--rows, 1) - 1) * .5rem) / var(--rows, 1) * 4 / 3))); }
+  .self-preview { max-height: 45dvh; width: auto; margin: 0 auto; }
 }
 
 @media (prefers-reduced-motion: reduce) {

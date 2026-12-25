@@ -6,6 +6,7 @@
   <meta name="theme-color" content="#000000">
   <title>Conference Room</title>
   <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <script src="/js/theme.js"></script>
   <link rel="stylesheet" href="/styles.css">
   <script type="module" src="/js/app.js"></script>
 </head>
@@ -13,6 +14,8 @@
   <svg hidden>
     <symbol id="i-up" viewBox="0 0 24 24"><path d="m6 15 6-6 6 6"/></symbol>
     <symbol id="i-flip" viewBox="0 0 24 24"><path d="M20 11a8 8 0 0 0-14-4L4 9m0-5v5h5M4 13a8 8 0 0 0 14 4l2-2m0 5v-5h-5"/></symbol>
+    <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></symbol>
+    <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4 8.5 8.5 0 1 0 20 14.5"/></symbol>
     <symbol id="i-mic" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></symbol>
     <symbol id="i-mic-off" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3M4 4l16 16"/></symbol>
     <symbol id="i-cam" viewBox="0 0 24 24"><rect x="3" y="6" width="12" height="12" rx="3"/><path d="m15 10 6-3v10l-6-3"/></symbol>
@@ -30,6 +33,7 @@
   </svg>
 
   <main id="create" class="hall" hidden>
+    <button type="button" class="theme round ghost corner" aria-label="Сменить тему" title="Сменить тему"><svg class="icon" aria-hidden="true"><use href="#i-sun"/></svg><svg class="icon" aria-hidden="true"><use href="#i-moon"/></svg></button>
     <h1>Conference Room</h1>
     <p class="lead">Закрытый кабинет для совещаний. Без регистрации.</p>
     <form id="createForm">
@@ -46,6 +50,7 @@
   </main>
 
   <main id="lobby" class="hall" hidden>
+    <button type="button" class="theme round ghost corner" aria-label="Сменить тему" title="Сменить тему"><svg class="icon" aria-hidden="true"><use href="#i-sun"/></svg><svg class="icon" aria-hidden="true"><use href="#i-moon"/></svg></button>
     <h1 id="lobbyTitle">Conference Room</h1>
     <p class="lead">Зашифровано ключом из ссылки.</p>
     <figure class="portrait self-preview">
@@ -75,6 +80,7 @@
         <span id="sigNet" class="signal">Соединение…</span>
       </div>
       <button type="button" id="flip" class="round ghost" aria-label="Сменить камеру" title="Сменить камеру" hidden><svg class="icon" aria-hidden="true"><use href="#i-flip"/></svg></button>
+      <button type="button" class="theme round ghost" aria-label="Сменить тему" title="Сменить тему"><svg class="icon" aria-hidden="true"><use href="#i-sun"/></svg><svg class="icon" aria-hidden="true"><use href="#i-moon"/></svg></button>
       <button type="button" id="invite" class="round ghost" aria-label="Скопировать приглашение" title="Скопировать приглашение"><svg class="icon" aria-hidden="true"><use href="#i-link"/></svg></button>
     </header>
 
@@ -199,6 +205,7 @@
   </div>
 
   <main id="after" class="hall" hidden>
+    <button type="button" class="theme round ghost corner" aria-label="Сменить тему" title="Сменить тему"><svg class="icon" aria-hidden="true"><use href="#i-sun"/></svg><svg class="icon" aria-hidden="true"><use href="#i-moon"/></svg></button>
     <h1>Заседание окончено</h1>
     <p class="lead" id="afterNote"></p>
     <ul id="materials"></ul>

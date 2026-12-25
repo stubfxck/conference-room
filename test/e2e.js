@@ -45,12 +45,19 @@ const playing = (page, selector, count) => page.waitForFunction(
   ([s, n]) => [...document.querySelectorAll(s)].filter((v) => v.videoWidth > 0 && !v.paused).length === n,
   [selector, count], { timeout: 20_000 });
 
-async function enter(page, name) {
+const audible = (page) => page.waitForFunction(() => {
+  const sound = document.querySelector('#tiles figure:nth-child(2) audio');
+  return sound && !sound.paused && !sound.muted && sound.currentTime > 1;
+}, null, { timeout: 20_000 });
+
+async function enter(page, name, camera = true) {
   await page.fill('#joinForm input[name=name]', name);
   await page.click('#preMic');
   await page.waitForSelector('#preMic[aria-pressed=true]');
-  await page.click('#preCam');
-  await page.waitForSelector('#preview[data-on]');
+  if (camera) {
+    await page.click('#preCam');
+    await page.waitForSelector('#preview[data-on]');
+  }
   await page.click('#joinForm button.primary');
   await page.waitForSelector('#room:not([hidden])');
 }
@@ -80,7 +87,7 @@ try {
   step('видео идёт в обе стороны');
   for (const page of [host, guest]) {
     await page.waitForSelector('#tiles figure:nth-child(2).speaking');
-    assert.deepEqual(await page.locator('#tiles figure:nth-child(2) video').evaluate((v) => [v.muted, v.paused, v.volume]), [false, false, 1]);
+    await audible(page);
   }
   step('звук собеседника доходит и проигрывается в обе стороны');
   for (const page of [host, guest]) {
@@ -108,18 +115,19 @@ try {
   assert.equal(await host.locator('#chatLog img').count(), 0);
   step('чат доставляется, разметка остаётся текстом');
 
+  await guest.click('[data-menu=menu-cast]');
+  await guest.selectOption('#menu-cast select[name=height]', '720');
+  await guest.selectOption('#menu-cast select[name=fps]', '15');
+  await guest.keyboard.press('Escape');
   await guest.click('#screen');
-  await guest.selectOption('#cast select[name=height]', '720');
-  await guest.selectOption('#cast select[name=fps]', '15');
-  await guest.click('#castStart');
   await playing(host, '#screens video', 1);
   step('демонстрация экрана видна собеседнику');
   const screenParams = () => guest.evaluate(() => window.pcs[0].getSenders()
     .filter((s) => s.track?.kind === 'video').map((s) => ({ fps: s.getParameters().encodings[0].maxFramerate, height: s.track.getSettings().height })).at(-1));
   assert.equal((await screenParams()).fps, 15);
   assert.ok((await screenParams()).height <= 720);
-  await guest.click('#screen');
-  await guest.selectOption('#cast select[name=fps]', '5');
+  await guest.click('[data-menu=menu-cast]');
+  await guest.selectOption('#menu-cast select[name=fps]', '5');
   await guest.waitForFunction(() => window.pcs[0].getSenders().some((s) => s.track?.kind === 'video' && s.getParameters().encodings[0].maxFramerate === 5));
   await shot(guest, '3b-cast');
   await guest.keyboard.press('Escape');
@@ -127,7 +135,6 @@ try {
   await guest.waitForTimeout(1800);
   await shot(host, '3-screen');
   await guest.click('#screen');
-  await guest.click('#castStart');
   await host.waitForSelector('#screens video', { state: 'detached' });
   step('показ экрана останавливается');
 
@@ -136,6 +143,23 @@ try {
   await guest.click('#cam');
   await playing(host, '#tiles video:not(.off)', 2);
   step('камера выключается и включается снова');
+
+  await host.click('[data-menu=menu-mic]');
+  await host.locator('#volumes input').fill('40');
+  await host.waitForFunction(() => document.querySelectorAll('#tiles audio')[0].volume === 0.4);
+  await host.selectOption('#menu-mic select[name=mic]', { index: 2 });
+  await guest.waitForSelector('#tiles figure:nth-child(2).speaking');
+  await shot(host, '3c-sound');
+  step('громкость участника и выбор микрофона работают из меню у кнопки');
+  await host.click('[data-menu=menu-cam]');
+  await host.selectOption('#menu-cam select[name=camHeight]', '720');
+  await playing(guest, '#tiles video:not(.off)', 2);
+  await guest.waitForFunction(() => document.querySelectorAll('#tiles video')[1].videoHeight > 360);
+  await host.uncheck('#menu-cam input[name=mirror]');
+  await host.waitForFunction(() => !document.querySelector('#tiles figure').classList.contains('mine'));
+  await shot(host, '3d-cam');
+  await host.keyboard.press('Escape');
+  step('качество камеры и зеркало настраиваются');
 
   const wireText = wire.join('\n');
   for (const secret of ['секретная повестка', 'Анна Орлова', 'Борис', 'candidate', 'a=fingerprint']) {
@@ -199,6 +223,18 @@ try {
   await shot(guest, '7-after');
   await host.waitForFunction(() => document.querySelectorAll('#tiles figure').length === 1);
   step('создатель удаляет участника');
+
+  const first = await person('без камеры 1');
+  await first.goto(base);
+  await first.click('#createForm button.primary');
+  await first.waitForSelector('#lobby:not([hidden])');
+  await enter(first, 'Вера', false);
+  const peer = await person('без камеры 2');
+  await peer.goto(first.url());
+  await enter(peer, 'Глеб', false);
+  await audible(first);
+  await audible(peer);
+  step('звук слышен, когда камеры у обоих выключены');
 
   assert.deepEqual(errors, []);
   step('ошибок в консоли нет');

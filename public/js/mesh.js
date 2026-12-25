@@ -96,8 +96,9 @@ export class Mesh {
         sender.setParameters(params).catch(() => {});
       };
       apply(peer.main?.audio.sender, { maxBitrate: 32_000 });
+      const camera = { 720: 2_000_000, 1080: 3_500_000 }[this.local.view.camHeight] || 900_000;
       apply(peer.main?.video.sender, {
-        maxBitrate: Math.min(900_000, Math.round(2_400_000 / n)),
+        maxBitrate: Math.min(camera, Math.round(camera * 2.7 / n)),
         scaleResolutionDownBy: n > 4 ? 2 : 1,
       });
       for (const { track, tx } of peer.screen) {

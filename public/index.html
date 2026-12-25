@@ -11,6 +11,7 @@
 </head>
 <body>
   <svg hidden>
+    <symbol id="i-up" viewBox="0 0 24 24"><path d="m6 15 6-6 6 6"/></symbol>
     <symbol id="i-mic" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></symbol>
     <symbol id="i-mic-off" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3M4 4l16 16"/></symbol>
     <symbol id="i-cam" viewBox="0 0 24 24"><rect x="3" y="6" width="12" height="12" rx="3"/><path d="m15 10 6-3v10l-6-3"/></symbol>
@@ -55,7 +56,7 @@
       </div>
     </figure>
     <form id="joinForm">
-      <select class="mic-select" aria-label="Микрофон" hidden></select>
+      <select class="device" data-kind="audioinput" aria-label="Микрофон" hidden></select>
       <div class="pill">
         <input name="name" maxlength="40" required placeholder="Ваше имя" aria-label="Ваше имя" autocomplete="name">
         <button class="primary round" aria-label="Войти в кабинет" title="Войти в кабинет"><svg class="icon" aria-hidden="true"><use href="#i-arrow"/></svg></button>
@@ -103,7 +104,6 @@
 
       <div class="panel" data-panel="rules" hidden>
         <ul id="people"></ul>
-        <select class="mic-select" aria-label="Микрофон" hidden></select>
         <ul id="recordings"></ul>
         <form id="rules" hidden>
           <label class="switch">Запись разговора<input type="checkbox" name="record"></label>
@@ -140,9 +140,30 @@
       </div>
     </aside>
 
-    <div id="cast" role="dialog" aria-label="Трансляция экрана" hidden>
+    <div id="menu-mic" class="menu" role="dialog" aria-label="Звук" hidden>
+      <label>Микрофон<select class="device" data-kind="audioinput" data-field="sound" name="mic"></select></label>
+      <label class="output">Динамики<select class="device" data-kind="audiooutput" data-field="sound" name="speaker"></select></label>
+      <label class="switch">Шумоподавление<input type="checkbox" data-field="sound" name="noiseSuppression"></label>
+      <label class="switch">Подавление эха<input type="checkbox" data-field="sound" name="echoCancellation"></label>
+      <label class="switch">Автоусиление<input type="checkbox" data-field="sound" name="autoGainControl"></label>
+      <div id="volumes"></div>
+    </div>
+
+    <div id="menu-cam" class="menu" role="dialog" aria-label="Камера" hidden>
+      <label>Камера<select class="device" data-kind="videoinput" data-field="view" name="cam"></select></label>
       <label>Качество
-        <select name="height">
+        <select data-field="view" name="camHeight">
+          <option value="360">360p</option>
+          <option value="720">720p</option>
+          <option value="1080">1080p</option>
+        </select>
+      </label>
+      <label class="switch">Зеркалить себя<input type="checkbox" data-field="view" name="mirror"></label>
+    </div>
+
+    <div id="menu-cast" class="menu" role="dialog" aria-label="Трансляция экрана" hidden>
+      <label>Качество
+        <select data-field="cast" name="height">
           <option value="720">720p</option>
           <option value="1080">1080p</option>
           <option value="1440">1440p</option>
@@ -150,7 +171,7 @@
         </select>
       </label>
       <label>Кадров в секунду
-        <select name="fps">
+        <select data-field="cast" name="fps">
           <option value="5">5</option>
           <option value="15">15</option>
           <option value="30">30</option>
@@ -158,19 +179,18 @@
         </select>
       </label>
       <label>Важнее
-        <select name="mode">
+        <select data-field="cast" name="mode">
           <option value="detail">Чёткость: документы и код</option>
           <option value="motion">Плавность: видео и игры</option>
         </select>
       </label>
-      <label class="switch">Передавать звук<input type="checkbox" name="audio"></label>
-      <button type="button" id="castStart" class="primary">Начать показ</button>
+      <label class="switch">Передавать звук<input type="checkbox" data-field="cast" name="audio"></label>
     </div>
 
     <footer>
-      <button type="button" id="mic" class="round" aria-label="Микрофон" title="Микрофон"><svg class="icon" aria-hidden="true"><use href="#i-mic"/></svg></button>
-      <button type="button" id="cam" class="round" aria-label="Камера" title="Камера"><svg class="icon" aria-hidden="true"><use href="#i-cam"/></svg></button>
-      <button type="button" id="screen" class="round" aria-label="Показать экран" title="Показать экран"><svg class="icon" aria-hidden="true"><use href="#i-screen"/></svg></button>
+      <span class="split"><button type="button" id="mic" class="round" aria-label="Микрофон" title="Микрофон"><svg class="icon" aria-hidden="true"><use href="#i-mic"/></svg></button><button type="button" class="more" data-menu="menu-mic" aria-label="Настройки звука" title="Настройки звука" aria-expanded="false"><svg class="icon" aria-hidden="true"><use href="#i-up"/></svg></button></span>
+      <span class="split"><button type="button" id="cam" class="round" aria-label="Камера" title="Камера"><svg class="icon" aria-hidden="true"><use href="#i-cam"/></svg></button><button type="button" class="more" data-menu="menu-cam" aria-label="Настройки камеры" title="Настройки камеры" aria-expanded="false"><svg class="icon" aria-hidden="true"><use href="#i-up"/></svg></button></span>
+      <span class="split"><button type="button" id="screen" class="round" aria-label="Показать экран" title="Показать экран"><svg class="icon" aria-hidden="true"><use href="#i-screen"/></svg></button><button type="button" class="more" data-menu="menu-cast" aria-label="Настройки трансляции" title="Настройки трансляции" aria-expanded="false"><svg class="icon" aria-hidden="true"><use href="#i-up"/></svg></button></span>
       <button type="button" id="panel" class="round" aria-pressed="false" aria-label="Чат, протокол, участники" title="Чат, протокол, участники"><svg class="icon" aria-hidden="true"><use href="#i-chat"/></svg></button>
       <button type="button" id="leave" class="round leave" aria-label="Покинуть кабинет" title="Покинуть кабинет"><svg class="icon" aria-hidden="true"><use href="#i-leave"/></svg></button>
     </footer>

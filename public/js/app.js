@@ -78,24 +78,31 @@ function initCreate() {
   };
 }
 
-async function renderMics() {
-  const mics = await media.mics();
-  const active = media.audio?.getSettings().deviceId || media.micId;
-  for (const select of document.querySelectorAll('.mic-select')) {
-    select.hidden = mics.length < 2;
-    const signature = mics.map((d) => d.deviceId + d.label).join('|');
+async function renderDevices() {
+  const current = {
+    audioinput: media.audio?.getSettings().deviceId || media.sound.mic,
+    videoinput: media.video?.getSettings().deviceId || media.view.cam,
+    audiooutput: media.sound.speaker || 'default',
+  };
+  for (const select of document.querySelectorAll('.device')) {
+    const { kind } = select.dataset;
+    const list = await media.devices(kind);
+    const signature = list.map((d) => d.deviceId + d.label).join('|');
     if (select.dataset.signature !== signature) {
       select.dataset.signature = signature;
-      select.replaceChildren(...mics.map((d) => el('option', { value: d.deviceId, textContent: d.label })));
+      select.replaceChildren(...list.map((d) => el('option', { value: d.deviceId, textContent: d.label })));
     }
-    if (mics.some((d) => d.deviceId === active)) select.value = active;
+    if (list.some((d) => d.deviceId === current[kind])) select.value = current[kind];
+    if (select.closest('#joinForm')) select.hidden = list.length < 2;
+    else select.closest('label').hidden = !list.length || (kind === 'audiooutput' && !HTMLMediaElement.prototype.setSinkId);
   }
 }
-for (const select of document.querySelectorAll('.mic-select')) select.onchange = () => device(() => media.setMic(select.value));
-navigator.mediaDevices?.addEventListener('devicechange', () => renderMics());
+$('joinForm').querySelector('.device').onchange = (e) => device(() => media.setSound({ mic: e.target.value }));
+navigator.mediaDevices?.addEventListener('devicechange', () => renderDevices());
 
 function renderPreview() {
-  renderMics();
+  renderDevices();
+  $('preview').parentElement.classList.toggle('mine', media.view.mirror);
   const video = media.video;
   $('preview').srcObject = video ? media.stream : null;
   $('preview').toggleAttribute('data-on', !!video);
@@ -315,19 +322,22 @@ function initials(name) {
 
 const tiles = new Map();
 
-function tile(key, parent, { stream, name, note = '', video, mine, screen, mic }) {
+function tile(key, parent, { stream, name, note = '', video, mine, screen, mic, volume = 1 }) {
   let t = tiles.get(key);
   if (!t) {
     const node = el('figure', { className: 'portrait' });
-    const player = el('video', { autoplay: true, playsInline: true, muted: mine });
+    const player = el('video', { autoplay: true, playsInline: true, muted: true });
     const mono = el('span', { className: 'monogram' });
     const caption = el('figcaption');
     node.append(player, mono, caption);
-    t = { node, player, mono, caption };
+    const sound = mine ? null : el('audio', { autoplay: true });
+    if (sound) node.append(sound);
+    t = { node, player, sound, mono, caption, heard: '' };
     tiles.set(key, t);
     parent.append(node);
   }
-  t.node.classList.toggle('mine', !!mine);
+  t.node.classList.toggle('mine', !!mine && media.view.mirror);
+  if (t.sound) playSound(t, stream, volume);
   markMic(t.node, mic);
   t.player.classList.toggle('screen', !!screen);
   t.player.classList.toggle('off', !video);
@@ -336,6 +346,24 @@ function tile(key, parent, { stream, name, note = '', video, mine, screen, mic }
   if (t.caption.textContent !== name + note) t.caption.textContent = name + note;
   t.mono.textContent = initials(name);
   return key;
+}
+
+function release(t) {
+  t.player.srcObject = null;
+  if (t.sound) t.sound.srcObject = null;
+}
+
+function playSound(t, stream, volume) {
+  const tracks = stream?.getAudioTracks() || [];
+  const ids = tracks.map((track) => track.id).join();
+  if (t.heard !== ids) {
+    t.heard = ids;
+    t.sound.srcObject = tracks.length ? new MediaStream(tracks) : null;
+  }
+  t.sound.volume = volume;
+  const sink = media.sound.speaker === 'default' ? '' : media.sound.speaker;
+  if (t.sound.setSinkId && t.sound.sinkId !== sink) t.sound.setSinkId(sink).catch(() => {});
+  if (ids && t.sound.paused) t.sound.play().catch(unblockSound);
 }
 
 let soundBlocked = false;
@@ -347,7 +375,10 @@ function unblockSound(err) {
   addEventListener('pointerdown', () => {
     soundBlocked = false;
     audioContext.resume();
-    for (const t of tiles.values()) t.player.play().catch(() => {});
+    for (const t of tiles.values()) {
+      t.player.play().catch(() => {});
+      t.sound?.play().catch(() => {});
+    }
   }, { once: true });
 }
 
@@ -390,17 +421,17 @@ function render() {
     const name = peer.name || 'Входит…';
     const state = peer.name ? micState(peer.mic, peer.blocked) : 'on';
     used.add(tile(peer.id, stage, {
-      stream: main, video: peer.cam && !!main?.getVideoTracks().length, mic: state,
+      stream: main, video: peer.cam && !!main?.getVideoTracks().length, mic: state, volume: peer.volume,
       name, note: MIC_NOTE[state] + linkNote(peer),
     }));
     const shared = peer.screen && streams.get(peer.screen);
     if (shared && (S.settings.screen || peer.host)) {
-      used.add(tile(`${peer.id}:screen`, screens, { stream: shared, screen: true, video: true, name: `Экран: ${name}` }));
+      used.add(tile(`${peer.id}:screen`, screens, { volume: peer.volume, stream: shared, screen: true, video: true, name: `Экран: ${name}` }));
     }
   }
 
   for (const [key, t] of tiles) {
-    if (!used.has(key)) { t.player.srcObject = null; t.node.remove(); tiles.delete(key); }
+    if (!used.has(key)) { release(t); t.node.remove(); tiles.delete(key); }
   }
   const cols = Math.ceil(Math.sqrt(S.peers.size + 1));
   stage.style.setProperty('--cols', cols);
@@ -408,7 +439,8 @@ function render() {
 
   renderControls();
   renderPeople();
-  renderMics();
+  renderVolumes();
+  renderDevices();
   reconcile();
 }
 
@@ -421,7 +453,7 @@ function renderControls() {
   toggle('mic', media.micOn, 'mic', 'микрофон');
   $('mic').toggleAttribute('data-blocked', media.micBlocked);
   toggle('cam', media.camOn, 'cam', 'камеру');
-  paint('screen', 'screen', media.screen ? 'Трансляция: настройки и остановка' : 'Показать экран', !!media.screen);
+  paint('screen', 'screen', media.screen ? 'Остановить показ' : 'Показать экран', !!media.screen);
   $('screen').disabled = !navigator.mediaDevices.getDisplayMedia || (!settings.screen && !S.host);
   $('sigRec').hidden = !settings.record;
   $('sigText').hidden = !settings.transcribe;
@@ -430,6 +462,22 @@ function renderControls() {
   $('chatInput').disabled = !mayChat;
   $('chatInput').placeholder = mayChat ? 'Сообщение' : 'Чат отключён создателем';
   $('saveMinutes').disabled = !S.lines.length || !(S.host || settings.share);
+}
+
+function renderVolumes() {
+  const peers = [...S.peers.values()];
+  const signature = peers.map((p) => p.id + p.name).join('|');
+  if ($('volumes').dataset.signature === signature) return;
+  $('volumes').dataset.signature = signature;
+  $('volumes').replaceChildren(...peers.map((peer) => {
+    const name = peer.name || 'Участник';
+    const slider = el('input', { type: 'range', min: 0, max: 100, value: Math.round((peer.volume ?? 1) * 100), ariaLabel: `Громкость: ${name}` });
+    slider.oninput = () => {
+      peer.volume = Number(slider.value) / 100;
+      render();
+    };
+    return el('label', {}, `Громкость: ${name}`, slider);
+  }));
 }
 
 function renderPeople() {
@@ -568,7 +616,7 @@ function checkOwnMic(value) {
   if (value > 0.003) heard.done = true;
   if (heard.done || performance.now() - heard.since < 8000) return;
   heard.done = true;
-  toast(`Не слышу микрофон «${track.label}». Если вы говорите, выберите другой в панели участников.`);
+  toast(`Не слышу микрофон «${track.label}». Если вы говорите, выберите другой стрелкой рядом с кнопкой микрофона.`);
 }
 
 const spoke = new Map();
@@ -602,29 +650,39 @@ function onLocalChange() {
 
 $('mic').onclick = () => device(() => media.toggleMic());
 $('cam').onclick = () => device(() => media.toggleCam());
-function openCast(open) {
-  $('cast').hidden = !open;
-  if (!open) return;
-  for (const field of $('cast').querySelectorAll('select, input')) {
-    if (field.type === 'checkbox') field.checked = media.cast[field.name];
-    else field.value = media.cast[field.name];
+function openMenu(id) {
+  for (const menu of document.querySelectorAll('.menu')) menu.hidden = menu.id !== id;
+  for (const button of document.querySelectorAll('.more')) button.setAttribute('aria-expanded', button.dataset.menu === id);
+  if (!id) return;
+  for (const field of $(id).querySelectorAll('[data-field]')) {
+    const value = media[field.dataset.field][field.name];
+    if (field.type === 'checkbox') field.checked = value;
+    else if (!field.classList.contains('device')) field.value = value;
   }
-  $('castStart').textContent = media.screen ? 'Остановить показ' : 'Начать показ';
+  renderDevices();
 }
-$('screen').onclick = () => openCast($('cast').hidden);
-$('castStart').onclick = () => {
-  openCast(false);
+for (const button of document.querySelectorAll('.more')) {
+  button.onclick = () => openMenu($(button.dataset.menu).hidden ? button.dataset.menu : null);
+}
+for (const menu of document.querySelectorAll('.menu')) {
+  menu.onchange = ({ target: f }) => {
+    const { field } = f.dataset;
+    if (!field) return;
+    const numeric = ['height', 'fps', 'camHeight'].includes(f.name);
+    const value = f.type === 'checkbox' ? f.checked : numeric ? Number(f.value) : f.value;
+    const apply = { sound: 'setSound', view: 'setView', cast: 'setCast' }[field];
+    device(() => media[apply]({ [f.name]: value }));
+  };
+}
+$('screen').onclick = () => {
+  openMenu(null);
   device(async () => {
     try { await media.toggleScreen(); }
     catch (err) { if (err.name !== 'NotAllowedError') throw err; }
   });
 };
-$('cast').onchange = ({ target: f }) => {
-  const value = f.type === 'checkbox' ? f.checked : f.name === 'mode' ? f.value : Number(f.value);
-  device(() => media.setCast({ [f.name]: value }));
-};
-addEventListener('pointerdown', (e) => { if (!e.target.closest('#cast, #screen')) openCast(false); });
-addEventListener('keydown', (e) => { if (e.key === 'Escape') openCast(false); });
+addEventListener('pointerdown', (e) => { if (!e.target.closest('.menu, .more')) openMenu(null); });
+addEventListener('keydown', (e) => { if (e.key === 'Escape') openMenu(null); });
 $('panel').onclick = () => {
   const closed = $('room').classList.toggle('no-side');
   $('panel').classList.remove('unread');
@@ -670,7 +728,7 @@ async function finish(reason) {
   S.mesh.close();
   const mayKeep = S.host || S.settings?.share;
   media.stop();
-  for (const t of tiles.values()) t.player.srcObject = null;
+  for (const t of tiles.values()) release(t);
 
   $('afterNote').textContent = reason;
   const items = S.recordings.map(recordingItem);

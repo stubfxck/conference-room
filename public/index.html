@@ -55,6 +55,7 @@
       </div>
     </figure>
     <form id="joinForm">
+      <select class="mic-select" aria-label="Микрофон" hidden></select>
       <div class="pill">
         <input name="name" maxlength="40" required placeholder="Ваше имя" aria-label="Ваше имя" autocomplete="name">
         <button class="primary round" aria-label="Войти в кабинет" title="Войти в кабинет"><svg class="icon" aria-hidden="true"><use href="#i-arrow"/></svg></button>
@@ -102,6 +103,7 @@
 
       <div class="panel" data-panel="rules" hidden>
         <ul id="people"></ul>
+        <select class="mic-select" aria-label="Микрофон" hidden></select>
         <ul id="recordings"></ul>
         <form id="rules" hidden>
           <label class="switch">Запись разговора<input type="checkbox" name="record"></label>
@@ -137,6 +139,33 @@
         </form>
       </div>
     </aside>
+
+    <div id="cast" role="dialog" aria-label="Трансляция экрана" hidden>
+      <label>Качество
+        <select name="height">
+          <option value="720">720p</option>
+          <option value="1080">1080p</option>
+          <option value="1440">1440p</option>
+          <option value="0">Как на экране</option>
+        </select>
+      </label>
+      <label>Кадров в секунду
+        <select name="fps">
+          <option value="5">5</option>
+          <option value="15">15</option>
+          <option value="30">30</option>
+          <option value="60">60</option>
+        </select>
+      </label>
+      <label>Важнее
+        <select name="mode">
+          <option value="detail">Чёткость: документы и код</option>
+          <option value="motion">Плавность: видео и игры</option>
+        </select>
+      </label>
+      <label class="switch">Передавать звук<input type="checkbox" name="audio"></label>
+      <button type="button" id="castStart" class="primary">Начать показ</button>
+    </div>
 
     <footer>
       <button type="button" id="mic" class="round" aria-label="Микрофон" title="Микрофон"><svg class="icon" aria-hidden="true"><use href="#i-mic"/></svg></button>

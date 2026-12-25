@@ -109,11 +109,25 @@ try {
   step('чат доставляется, разметка остаётся текстом');
 
   await guest.click('#screen');
+  await guest.selectOption('#cast select[name=height]', '720');
+  await guest.selectOption('#cast select[name=fps]', '15');
+  await guest.click('#castStart');
   await playing(host, '#screens video', 1);
   step('демонстрация экрана видна собеседнику');
+  const screenParams = () => guest.evaluate(() => window.pcs[0].getSenders()
+    .filter((s) => s.track?.kind === 'video').map((s) => ({ fps: s.getParameters().encodings[0].maxFramerate, height: s.track.getSettings().height })).at(-1));
+  assert.equal((await screenParams()).fps, 15);
+  assert.ok((await screenParams()).height <= 720);
+  await guest.click('#screen');
+  await guest.selectOption('#cast select[name=fps]', '5');
+  await guest.waitForFunction(() => window.pcs[0].getSenders().some((s) => s.track?.kind === 'video' && s.getParameters().encodings[0].maxFramerate === 5));
+  await shot(guest, '3b-cast');
+  await guest.keyboard.press('Escape');
+  step('качество и частота кадров трансляции настраиваются на ходу');
   await guest.waitForTimeout(1800);
   await shot(host, '3-screen');
   await guest.click('#screen');
+  await guest.click('#castStart');
   await host.waitForSelector('#screens video', { state: 'detached' });
   step('показ экрана останавливается');
 

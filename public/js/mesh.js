@@ -87,11 +87,12 @@ export class Mesh {
   tune() {
     const n = Math.max(1, this.peers.size);
     for (const peer of this.peers.values()) {
-      const apply = (sender, limits) => {
+      const apply = (sender, limits, preference) => {
         if (!sender?.track) return;
         const params = sender.getParameters();
         if (!params.encodings?.length) return;
         Object.assign(params.encodings[0], limits);
+        if (preference) params.degradationPreference = preference;
         sender.setParameters(params).catch(() => {});
       };
       apply(peer.main?.audio.sender, { maxBitrate: 32_000 });
@@ -100,7 +101,12 @@ export class Mesh {
         scaleResolutionDownBy: n > 4 ? 2 : 1,
       });
       for (const { track, tx } of peer.screen) {
-        if (track.kind === 'video') apply(tx.sender, { maxBitrate: Math.min(2_500_000, Math.round(6_000_000 / n)) });
+        if (track.kind !== 'video') continue;
+        const { height, fps, mode } = this.local.cast;
+        const pixels = { 720: 1, 1080: 2, 1440: 3.2 }[height] || 4;
+        const wanted = Math.round(1_200_000 * pixels * Math.sqrt(fps / 15));
+        apply(tx.sender, { maxBitrate: Math.min(wanted, Math.round(16_000_000 / n)), maxFramerate: fps },
+          mode === 'motion' ? 'maintain-framerate' : 'maintain-resolution');
       }
     }
   }
@@ -115,6 +121,7 @@ export class Mesh {
         peer.ignore = !peer.polite && collision;
         if (peer.ignore) return;
         await pc.setRemoteDescription(msg.description);
+        if (msg.description.type === 'answer') this.tune();
         if (msg.description.type === 'offer') {
           if (!peer.main) { this.adopt(peer); this.syncPeer(peer); }
           await pc.setLocalDescription();
